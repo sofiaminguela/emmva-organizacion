@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const V = '10.14.1';
+const V = '11.0.2';
 const DOC_PATH = ['emmva', 'data'];
 
 if (firebaseConfig.apiKey) init().catch(e => console.error('Sync no disponible', e));
