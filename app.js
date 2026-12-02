@@ -2,7 +2,9 @@
 const SECTIONS = {
   '3anos':   { label:'3 años',            short:'3 años',   class:'3anos'   },
   '4y5anos': { label:'Formación básica',  short:'F. Básica',class:'4y5anos' },
+  'fb34':    { label:'FB: 3-4',           short:'FB 3-4',   class:'fb34'    },
   'flauta':  { label:'Iniciación flauta', short:'Flauta',   class:'flauta'  },
+  'piano':   { label:'Piano',             short:'Piano',    class:'piano',  activities:false }, // solo fichas de alumnos
 };
 const DOW = ['Mié','Jue','Vie','Sáb','Dom','Lun','Mar']; // vista semanal (miércoles a miércoles)
 const CAL_DOW = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom']; // cabecera del calendario mensual
@@ -16,12 +18,14 @@ const SCHEDULE = {
   2: ['4y5anos'],                    // Martes: 2 grupos formación básica
   3: ['4y5anos','flauta'],           // Miércoles: 2 grupos formación básica, ini flauta
   4: ['3anos','4y5anos'],            // Jueves: 2 grupos 3 años, 1 grupo formación básica
+  5: ['fb34'],                       // Viernes: 2 grupos FB 3-4
 };
 const GROUP_COUNTS = { // nº de grupos por día+sección, solo informativo en la UI
   '1-4y5anos':1, '1-3anos':1, '1-flauta':1,
   '2-4y5anos':2,
   '3-4y5anos':2, '3-flauta':1,
   '4-3anos':2, '4-4y5anos':1,
+  '5-fb34':2,
 };
 
 /* Determine current school year (Sep -> Jun) */
@@ -45,7 +49,11 @@ function normalizeState(s){
   if(!Array.isArray(s.students) || !s.students.length){
     s.students = [1,2,3,4,5,6].map(n=>({ id:'st'+n, name:'Alumno '+n }));
   }
-  if(!Array.isArray(s.flautaRecords)) s.flautaRecords = [];
+  if(!Array.isArray(s.flautaRecords)) s.flautaRecords = []; // fichas de canciones (flauta y piano)
+  s.students.forEach(st=>{ if(!st.instrument) st.instrument = 'flauta'; });
+  if(!s.students.some(st=>st.instrument==='piano')){
+    [1,2,3,4].forEach(n=>s.students.push({ id:'pi'+n, name:'Alumno '+n, instrument:'piano' }));
+  }
   if(typeof s.updatedAt!=='number') s.updatedAt = 0;
   return s;
 }
@@ -118,10 +126,11 @@ function recordsForDate(iso){ return STATE.flautaRecords.filter(r=>r.date===iso)
 function sortByDate(arr){ return [...arr].sort((a,b)=> a.date.localeCompare(b.date)); }
 function sortByDateDesc(arr){ return [...arr].sort((a,b)=> b.date.localeCompare(a.date)); }
 function studentName(id){ const s = STATE.students.find(x=>x.id===id); return s ? s.name : 'Alumno'; }
-function dayHasFlauta(iso){ return recordsForDate(iso).length>0 || actsForDate(iso).some(a=>a.section==='flauta'); }
+function studentInst(id){ const s = STATE.students.find(x=>x.id===id); return s ? (s.instrument||'flauta') : 'flauta'; }
+function studentsOf(inst){ return STATE.students.filter(s=>(s.instrument||'flauta')===inst); }
 function sectionsForDate(iso){
   const set = new Set(actsForDate(iso).map(a=>a.section));
-  if(recordsForDate(iso).length) set.add('flauta');
+  recordsForDate(iso).forEach(r=>set.add(studentInst(r.studentId)));
   return [...set];
 }
 
@@ -141,6 +150,7 @@ function render(){
   if(currentView==='calendario') app.innerHTML = renderCalendarView();
   else if(currentView==='semana') app.innerHTML = renderWeekView();
   else if(currentView==='flauta') app.innerHTML = renderFlautaView();
+  else if(currentView==='piano') app.innerHTML = renderPianoView();
   else app.innerHTML = renderSectionView(currentView);
   bindDynamicHandlers();
 }
@@ -183,9 +193,7 @@ function renderCalendarView(){
     <div class="calgrid">${cells}</div>
   </div>
   <div style="display:flex;gap:14px;margin-top:14px;flex-wrap:wrap">
-    <span class="pill pill-3anos">● ${SECTIONS['3anos'].label}</span>
-    <span class="pill pill-4y5anos">● ${SECTIONS['4y5anos'].label}</span>
-    <span class="pill pill-flauta">● ${SECTIONS['flauta'].label}</span>
+    ${Object.entries(SECTIONS).map(([k,m])=>`<span class="pill pill-${k}">● ${m.label}</span>`).join('')}
   </div>`;
 }
 
@@ -231,8 +239,9 @@ function miniCard(a, mode='edit'){
   </div>`;
 }
 function miniCardRecord(r){
-  return `<div class="mini-card sec-flauta-soft" data-action="edit-record" data-id="${r.id}">
-    Flauta · ${escapeHtml(studentName(r.studentId))}
+  const inst = studentInst(r.studentId);
+  return `<div class="mini-card sec-${inst}-soft" data-action="edit-record" data-id="${r.id}">
+    ${SECTIONS[inst].short} · ${escapeHtml(studentName(r.studentId))}
     <small>${escapeHtml(r.song||'—')}</small>
   </div>`;
 }
@@ -308,7 +317,7 @@ function renderFlautaView(){
     <button class="subtab ${flautaSubView==='alumnos'?'active':''}" data-action="flauta-sub" data-sub="alumnos">Alumnos</button>
   </div>`;
 
-  if(flautaSubView==='alumnos') return head + renderAlumnosView();
+  if(flautaSubView==='alumnos') return head + renderAlumnosView('flauta');
 
   const acts = sortByDateDesc(STATE.activities.filter(a=>a.section==='flauta'));
   if(!acts.length) return head + `<div class="empty-state"><span class="emoji">🪈</span>Todavía no hay clases generales de flauta.<br>Añade la primera actividad del grupo.</div>`;
@@ -325,11 +334,19 @@ function renderFlautaView(){
   return head + listHtml;
 }
 
-function renderAlumnosView(){
-  if(!selectedStudentId || !STATE.students.find(s=>s.id===selectedStudentId)){
-    selectedStudentId = STATE.students[0].id;
+function renderPianoView(){
+  return `
+  <div class="view-head">
+    <div><h2>${SECTIONS.piano.label}</h2></div>
+  </div>` + renderAlumnosView('piano');
+}
+
+function renderAlumnosView(inst='flauta'){
+  const list = studentsOf(inst);
+  if(!selectedStudentId || !list.find(s=>s.id===selectedStudentId)){
+    selectedStudentId = list[0].id;
   }
-  const chips = STATE.students.map(s=>
+  const chips = list.map(s=>
     `<button class="student-chip ${s.id===selectedStudentId?'active':''}" data-action="select-student" data-id="${s.id}">${escapeHtml(s.name)}</button>`
   ).join('');
 
@@ -350,6 +367,7 @@ function renderAlumnosView(){
     : `<div class="weekday-empty" style="padding:10px 0">Sin canciones registradas todavía.</div>`;
 
   return `
+  <div class="alumnos inst-${inst}">
   <div class="student-row">${chips}</div>
   <div class="student-card">
     <div class="student-card-head">
@@ -357,6 +375,7 @@ function renderAlumnosView(){
       <button class="btn btn-primary btn-sm" data-action="new-record" data-studentid="${student.id}">＋ Añadir canción</button>
     </div>
     ${recsHtml}
+  </div>
   </div>`;
 }
 
@@ -503,7 +522,7 @@ function openActivityForm({ id=null, section=null, date=null }={}){
   const existing = id ? STATE.activities.find(a=>a.id===id) : null;
   formDraft = existing ? JSON.parse(JSON.stringify(existing)) : {
     id: uid(),
-    section: section || (currentView in SECTIONS ? currentView : '3anos'),
+    section: section || ((currentView in SECTIONS && SECTIONS[currentView].activities!==false) ? currentView : '3anos'),
     date: date || toISO(new Date()),
     title:'', youtube:'', spotify:'', description:'', instruments:[], planId:null
   };
@@ -512,7 +531,7 @@ function openActivityForm({ id=null, section=null, date=null }={}){
 
 function renderActivityForm(isEdit){
   const d = formDraft;
-  const secButtons = Object.entries(SECTIONS).map(([key,m])=>
+  const secButtons = Object.entries(SECTIONS).filter(([k,m])=>m.activities!==false).map(([key,m])=>
     `<button type="button" class="sec-choice-btn ${d.section===key?'sel-'+key:''}" data-secpick="${key}">${m.label}</button>`
   ).join('');
 
@@ -711,7 +730,7 @@ function openRecordForm({ id=null, studentId=null }={}){
     song:'', note:''
   };
   const d = recordDraft;
-  const studentOptions = STATE.students.map(s=>`<option value="${s.id}" ${s.id===d.studentId?'selected':''}>${escapeHtml(s.name)}</option>`).join('');
+  const studentOptions = studentsOf(studentInst(d.studentId)).map(s=>`<option value="${s.id}" ${s.id===d.studentId?'selected':''}>${escapeHtml(s.name)}</option>`).join('');
 
   openModal(`
     <div class="sheet">

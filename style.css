@@ -30,6 +30,16 @@
   --yellow-deep: #7C6348;
   --yellow-ink: #3D2D1D;
 
+  --rose: #EBD3D3;
+  --rose-wash: #FAF2F2;
+  --rose-deep: #9A5B5B;
+  --rose-ink: #4A2626;
+
+  --lilac: #DDD4EA;
+  --lilac-wash: #F5F2FA;
+  --lilac-deep: #6B5B8C;
+  --lilac-ink: #2E2547;
+
   --navh: 66px;
   --radius-lg: 26px;
   --radius-md: 16px;
@@ -320,3 +330,15 @@ input,select,textarea{font-family:inherit}
 .syncbtn{margin-left:auto; border:1.5px solid var(--line); background:var(--paper); color:var(--ink-soft); border-radius:999px; padding:7px 12px; font-size:12.5px; font-weight:800; white-space:nowrap}
 .syncbtn[data-state="ok"]{color:var(--ink)}
 .syncbtn[data-state="err"]{color:#9C3B3B}
+
+/* ===== FB 3-4 y Piano ===== */
+.dot-fb34{background:var(--rose-deep); box-shadow:0 0 0 3px rgba(154,91,91,.2)}
+.dot-piano{background:var(--lilac-deep); box-shadow:0 0 0 3px rgba(107,91,140,.2)}
+.sec-fb34-soft{background:var(--rose-wash); border-color:var(--rose-deep); color:var(--rose-ink)}
+.sec-piano-soft{background:var(--lilac-wash); border-color:var(--lilac-deep); color:var(--lilac-ink)}
+.pill-fb34{background:var(--rose); color:var(--rose-ink)}
+.pill-piano{background:var(--lilac); color:var(--lilac-ink)}
+.act-card.border-fb34::before{background:radial-gradient(circle, var(--rose), transparent 72%)}
+.sec-choice-btn.sel-fb34{border-color:var(--rose-deep); background:var(--rose); color:var(--rose-ink)}
+.inst-piano .student-chip.active{border-color:var(--lilac-deep); background:var(--lilac); color:var(--lilac-ink)}
+.inst-piano .student-card::before{background:radial-gradient(circle, var(--lilac), transparent 72%)}
