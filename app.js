@@ -39,21 +39,40 @@ const SCHOOL_MONTHS = [8,9,10,11,0,1,2,3,4,5].map((m,i)=>({
 
 /* ===== State ===== */
 let STATE = loadState();
+function normalizeState(s){
+  if(!s || typeof s!=='object') s = {};
+  if(!Array.isArray(s.activities)) s.activities = [];
+  if(!Array.isArray(s.students) || !s.students.length){
+    s.students = [1,2,3,4,5,6].map(n=>({ id:'st'+n, name:'Alumno '+n }));
+  }
+  if(!Array.isArray(s.flautaRecords)) s.flautaRecords = [];
+  if(typeof s.updatedAt!=='number') s.updatedAt = 0;
+  return s;
+}
 function loadState(){
   let s = null;
   try{
     const raw = localStorage.getItem(STORAGE_KEY);
     if(raw) s = JSON.parse(raw);
   }catch(e){}
-  if(!s) s = {};
-  if(!Array.isArray(s.activities)) s.activities = [];
-  if(!Array.isArray(s.students) || !s.students.length){
-    s.students = [1,2,3,4,5,6].map(n=>({ id:'st'+n, name:'Alumno '+n }));
-  }
-  if(!Array.isArray(s.flautaRecords)) s.flautaRecords = [];
-  return s;
+  return normalizeState(s);
 }
-function saveState(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); }
+function saveState(){
+  STATE.updatedAt = Date.now();
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE));
+  window.dispatchEvent(new Event('app-state-saved')); // sync.js lo escucha para subir a la nube
+}
+
+/* Puente con sync.js (sincronización entre dispositivos) */
+window.AppSync = {
+  getState: ()=>STATE,
+  ensureStamp: ()=>{ if(!STATE.updatedAt){ STATE.updatedAt = Date.now(); localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); } },
+  applyRemote: (remote)=>{
+    STATE = normalizeState(remote);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE));
+    render();
+  }
+};
 function uid(p='a'){ return p+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 
 /* ===== Nav / router state ===== */
@@ -208,7 +227,7 @@ function miniCard(a, mode='edit'){
   const s = SECTIONS[a.section];
   const action = mode==='view' ? 'view-activity' : 'edit-activity';
   return `<div class="mini-card sec-${a.section}-soft" data-action="${action}" data-id="${a.id}">
-    ${s.short} · ${a.title || 'Actividad'}${a.planId ? ' ' : ''}
+    ${s.short} · ${a.title || 'Actividad'}${a.planId ? ' 🔁' : ''}
   </div>`;
 }
 function miniCardRecord(r){
@@ -221,7 +240,7 @@ function miniCardRecord(r){
 /* ===== Section view ===== */
 function renderSectionView(section){
   const meta = SECTIONS[section];
-  const acts = sortByDate(STATE.activities.filter(a=>a.section===section));
+  const acts = sortByDateDesc(STATE.activities.filter(a=>a.section===section));
 
   let listHtml;
   if(!acts.length){
@@ -259,7 +278,7 @@ function activityCard(a){
     <div class="act-top">
       <div>
         <div class="act-date">${fmtHuman(a.date)}</div>
-        <div class="act-title">${escapeHtml(a.title||'Actividad')}${a.planId ? ' <span title="Se repite toda la semana"></span>' : ''}</div>
+        <div class="act-title">${escapeHtml(a.title||'Actividad')}${a.planId ? ' <span title="Se repite toda la semana">🔁</span>' : ''}</div>
       </div>
       <span class="pill pill-${a.section}">${meta.short}</span>
     </div>
@@ -291,7 +310,7 @@ function renderFlautaView(){
 
   if(flautaSubView==='alumnos') return head + renderAlumnosView();
 
-  const acts = sortByDate(STATE.activities.filter(a=>a.section==='flauta'));
+  const acts = sortByDateDesc(STATE.activities.filter(a=>a.section==='flauta'));
   if(!acts.length) return head + `<div class="empty-state"><span class="emoji">🪈</span>Todavía no hay clases generales de flauta.<br>Añade la primera actividad del grupo.</div>`;
   const groups = {};
   acts.forEach(a=>{
@@ -430,7 +449,7 @@ function openActivityView(id){
   openModal(`
     <div class="sheet">
       <div class="sheet-head">
-        <h3>${meta.short}${a.planId ? ' ' : ''}</h3>
+        <h3>${meta.short}${a.planId ? ' 🔁' : ''}</h3>
         <button class="closebtn" data-action="overlay-close">✕</button>
       </div>
       <div class="act-date">${fmtHuman(a.date)}</div>
@@ -540,7 +559,7 @@ function renderActivityForm(isEdit){
         <label class="checkbox-label"><input type="checkbox" id="fRepeatWeek"> Repetir en todos los días de clase de esta sección esta semana</label>
         <div class="view-sub" id="repeatPreview" style="margin-top:6px;font-size:15px"></div>
       </div>` : `
-      ${d.planId ? `<div class="view-sub" style="margin-bottom:4px"> Esta actividad se repite toda la semana</div>` : ''}
+      ${d.planId ? `<div class="view-sub" style="margin-bottom:4px">🔁 Esta actividad se repite toda la semana</div>` : ''}
       `}
       <div class="sheet-actions">
         <button class="btn btn-ghost" data-action="overlay-close">Cancelar</button>
