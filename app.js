@@ -54,6 +54,7 @@ function normalizeState(s){
   if(!s.students.some(st=>st.instrument==='piano')){
     [1,2,3,4].forEach(n=>s.students.push({ id:'pi'+n, name:'Alumno '+n, instrument:'piano' }));
   }
+  if(!s.deleted || typeof s.deleted!=='object' || Array.isArray(s.deleted)) s.deleted = {}; // ids borrados (para que la fusión no los resucite)
   if(typeof s.updatedAt!=='number') s.updatedAt = 0;
   return s;
 }
@@ -71,16 +72,76 @@ function saveState(){
   window.dispatchEvent(new Event('app-state-saved')); // sync.js lo escucha para subir a la nube
 }
 
+/* ===== Fusión de datos entre dispositivos (nunca pierde datos) ===== */
+function mergeStates(local, remote){
+  local = normalizeState(JSON.parse(JSON.stringify(local)));
+  remote = normalizeState(JSON.parse(JSON.stringify(remote)));
+  const newer = remote.updatedAt > local.updatedAt ? remote : local;
+  const older = newer===remote ? local : remote;
+  const deleted = { ...older.deleted };
+  Object.keys(newer.deleted).forEach(k=>{ deleted[k] = Math.max(deleted[k]||0, newer.deleted[k]); });
+  const union = key=>{
+    const m = new Map();
+    older[key].forEach(it=>m.set(it.id,it));
+    newer[key].forEach(it=>m.set(it.id,it)); // en conflicto gana la versión más reciente
+    return [...m.values()].filter(it=>!deleted[it.id]);
+  };
+  return normalizeState({
+    activities: union('activities'),
+    flautaRecords: union('flautaRecords'),
+    students: union('students'),
+    deleted,
+    updatedAt: Math.max(local.updatedAt, remote.updatedAt)
+  });
+}
+function canonState(s){
+  const by = (a,b)=> a.id<b.id ? -1 : 1;
+  return JSON.stringify([
+    [...s.activities].sort(by), [...s.flautaRecords].sort(by), [...s.students].sort(by),
+    Object.keys(s.deleted).sort().map(k=>[k,s.deleted[k]])
+  ]);
+}
+
+/* Copias automáticas locales (por si algo sale mal) */
+const BACKUP_KEY = 'musicapp_backups';
+function readBackups(){ try{ return JSON.parse(localStorage.getItem(BACKUP_KEY)||'[]'); }catch(e){ return []; } }
+function backupLocal(reason){
+  try{
+    if(!STATE.activities.length && !STATE.flautaRecords.length) return; // no machacar copias buenas con vacío
+    const list = readBackups();
+    list.unshift({ at: Date.now(), reason, state: JSON.parse(JSON.stringify(STATE)) });
+    localStorage.setItem(BACKUP_KEY, JSON.stringify(list.slice(0,8)));
+  }catch(e){}
+}
+(function dailyBackup(){
+  const last = readBackups()[0];
+  if(!last || Date.now()-last.at > 24*3600*1000) backupLocal('diaria');
+})();
+
 /* Puente con sync.js (sincronización entre dispositivos) */
 window.AppSync = {
   getState: ()=>STATE,
-  ensureStamp: ()=>{ if(!STATE.updatedAt){ STATE.updatedAt = Date.now(); localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE)); } },
-  applyRemote: (remote)=>{
-    STATE = normalizeState(remote);
+  mergePure: (remote)=>{ const m = mergeStates(STATE, remote); m.updatedAt = Date.now(); return m; },
+  mergeRemote: (remote)=>{
+    const remoteN = normalizeState(JSON.parse(JSON.stringify(remote)));
+    const merged = mergeStates(STATE, remoteN);
+    const mc = canonState(merged);
+    const changedLocal = mc !== canonState(STATE);
+    const needsPush = mc !== canonState(remoteN);
+    if(changedLocal) backupLocal('antes de sincronizar');
+    if(changedLocal || needsPush) merged.updatedAt = Date.now();
+    STATE = merged;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(STATE));
-    render();
+    if(changedLocal) render();
+    return { changedLocal, needsPush };
   }
 };
+function deleteActivities(pred){
+  STATE.activities = STATE.activities.filter(a=>{ if(pred(a)){ STATE.deleted[a.id] = Date.now(); return false; } return true; });
+}
+function deleteRecords(pred){
+  STATE.flautaRecords = STATE.flautaRecords.filter(r=>{ if(pred(r)){ STATE.deleted[r.id] = Date.now(); return false; } return true; });
+}
 function uid(p='a'){ return p+Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 
 /* ===== Nav / router state ===== */
@@ -495,8 +556,8 @@ function openConfirmDelete(id){
     openScopeChoice({
       title:'Borrar actividad',
       text:`«${escapeHtml(a.title||'esta actividad')}» se repite toda la semana. ¿Borrar solo este día o todos los días de esta semana?`,
-      onThis: ()=>{ STATE.activities = STATE.activities.filter(x=>x.id!==id); saveState(); closeModal(); render(); },
-      onAll: ()=>{ STATE.activities = STATE.activities.filter(x=>x.planId!==a.planId); saveState(); closeModal(); render(); }
+      onThis: ()=>{ deleteActivities(x=>x.id===id); saveState(); closeModal(); render(); },
+      onAll: ()=>{ deleteActivities(x=>x.planId===a.planId); saveState(); closeModal(); render(); }
     });
     return;
   }
@@ -510,7 +571,7 @@ function openConfirmDelete(id){
       </div>
     </div>`);
   document.getElementById('btnConfirmDel').onclick = ()=>{
-    STATE.activities = STATE.activities.filter(x=>x.id!==id);
+    deleteActivities(x=>x.id===id);
     saveState(); closeModal(); render();
   };
 }
@@ -775,10 +836,69 @@ function openConfirmDeleteRecord(id){
       </div>
     </div>`);
   document.getElementById('btnConfirmDelRec').onclick = ()=>{
-    STATE.flautaRecords = STATE.flautaRecords.filter(x=>x.id!==id);
+    deleteRecords(x=>x.id===id);
     saveState(); closeModal(); render();
   };
 }
+
+/* --- Copias de seguridad (descargar / restaurar) --- */
+function restoreFrom(imported){
+  imported = normalizeState(imported);
+  backupLocal('antes de restaurar');
+  [...imported.activities, ...imported.flautaRecords].forEach(it=>{ delete STATE.deleted[it.id]; });
+  const merged = mergeStates(STATE, { ...imported, deleted:{}, updatedAt: Date.now() });
+  STATE = merged;
+  saveState(); closeModal(); render();
+}
+function openBackupModal(){
+  const backups = readBackups();
+  const list = backups.length ? backups.map((b,i)=>`
+    <div class="record-row">
+      <div>
+        <div class="record-date">${new Date(b.at).toLocaleString('es-ES')}</div>
+        <div class="record-note">${escapeHtml(b.reason||'')} · ${b.state.activities.length} actividades · ${b.state.flautaRecords.length} canciones</div>
+      </div>
+      <button class="btn btn-soft btn-sm" data-restore="${i}">Restaurar</button>
+    </div>`).join('') : `<div class="weekday-empty">Aún no hay copias automáticas.</div>`;
+  openModal(`
+    <div class="sheet">
+      <div class="sheet-head"><h3>Copias de seguridad</h3><button class="closebtn" data-action="overlay-close">✕</button></div>
+      <p class="confirm-text">Descarga una copia de tus datos o recupera una anterior. Restaurar añade los datos de la copia sin borrar lo que ya tienes.</p>
+      <div class="daypanel-actions" style="margin-bottom:16px">
+        <button class="btn btn-primary" id="btnDownload">Descargar copia</button>
+        <label class="btn btn-ghost" for="fileRestore" style="cursor:pointer">Restaurar desde archivo</label>
+        <input type="file" id="fileRestore" accept="application/json,.json" style="display:none">
+      </div>
+      <div class="monthgroup-title" style="margin-top:0">Copias automáticas de este dispositivo</div>
+      ${list}
+    </div>`);
+  document.getElementById('btnDownload').onclick = ()=>{
+    const blob = new Blob([JSON.stringify(STATE,null,2)], { type:'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'emmva-copia-'+toISO(new Date())+'.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  };
+  document.getElementById('fileRestore').onchange = (e)=>{
+    const f = e.target.files[0]; if(!f) return;
+    const r = new FileReader();
+    r.onload = ()=>{ try{ restoreFrom(JSON.parse(r.result)); }catch(err){ alert('El archivo no es una copia válida'); } };
+    r.readAsText(f);
+  };
+  document.querySelectorAll('[data-restore]').forEach(b=>{
+    b.onclick = ()=>{ restoreFrom(readBackups()[Number(b.dataset.restore)].state); };
+  });
+}
+(function addBackupButton(){
+  const brand = document.querySelector('.brand');
+  if(!brand) return;
+  const bb = document.createElement('button');
+  bb.className = 'syncbtn'; bb.textContent = '💾'; bb.title = 'Copias de seguridad';
+  bb.setAttribute('aria-label','Copias de seguridad');
+  bb.onclick = openBackupModal;
+  brand.appendChild(bb);
+})();
 
 /* ===== Init ===== */
 render();

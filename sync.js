@@ -1,6 +1,6 @@
 import { firebaseConfig } from './firebase-config.js';
 
-const V = '11.0.2';
+const V = '10.14.1';
 const DOC_PATH = ['emmva', 'data'];
 
 if (firebaseConfig.apiKey) init().catch(e => console.error('Sync no disponible', e));
@@ -28,12 +28,18 @@ async function init() {
   setStatus('out');
   btn.onclick = () => auth.currentUser ? openAccount() : openLogin();
 
-  /* --- Subir cambios locales (con pequeño retardo) --- */
+  /* --- Subir cambios locales: siempre FUSIONA con lo que hay en la nube (nunca pisa) --- */
   let timer = null;
   async function push() {
-    const s = window.AppSync.getState();
+    setStatus('syncing');
     try {
-      await F.setDoc(ref, { json: JSON.stringify(s), updatedAt: s.updatedAt || Date.now() });
+      const merged = await F.runTransaction(db, async tx => {
+        const snap = await tx.get(ref);
+        const m = snap.exists() ? window.AppSync.mergePure(JSON.parse(snap.data().json)) : window.AppSync.getState();
+        tx.set(ref, { json: JSON.stringify(m), updatedAt: m.updatedAt || Date.now() });
+        return m;
+      });
+      window.AppSync.mergeRemote(merged);
       setStatus('ok');
     } catch (e) { console.error(e); setStatus('err'); }
   }
@@ -44,9 +50,9 @@ async function init() {
     timer = setTimeout(push, 500);
   });
   window.addEventListener('offline', () => auth.currentUser && setStatus('err'));
-  window.addEventListener('online', () => auth.currentUser && setStatus('ok'));
+  window.addEventListener('online', () => auth.currentUser && push());
 
-  /* --- Escuchar cambios de otros dispositivos --- */
+  /* --- Recibir cambios de otros dispositivos (fusionando) --- */
   let unsub = null;
   A.onAuthStateChanged(auth, user => {
     if (unsub) { unsub(); unsub = null; }
@@ -54,13 +60,9 @@ async function init() {
     setStatus('syncing');
     unsub = F.onSnapshot(ref, snap => {
       if (snap.metadata.hasPendingWrites) return;
-      window.AppSync.ensureStamp();
       if (!snap.exists()) { push(); return; }
-      const remote = snap.data();
-      const remoteTs = remote.updatedAt || 0;
-      const localTs = window.AppSync.getState().updatedAt || 0;
-      if (remoteTs > localTs) window.AppSync.applyRemote(JSON.parse(remote.json));
-      else if (remoteTs < localTs) { push(); return; }
+      const r = window.AppSync.mergeRemote(JSON.parse(snap.data().json));
+      if (r.needsPush) { push(); return; }
       setStatus('ok');
     }, err => { console.error(err); setStatus('err'); });
   });
