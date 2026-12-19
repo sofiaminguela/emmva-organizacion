@@ -344,3 +344,28 @@ input,select,textarea{font-family:inherit}
 .inst-piano .student-card::before{background:radial-gradient(circle, var(--lilac), transparent 72%)}
 
 .brand .syncbtn:first-of-type{margin-left:auto}
+
+/* ===== Niños: clases desplegables y estrellas ===== */
+:root{ --star:#D9A528; }
+.head-actions{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.class-card{background:var(--paper); border:1px solid var(--line); border-left-width:5px; border-radius:var(--radius-lg); box-shadow:var(--shadow); margin-bottom:12px; overflow:hidden}
+.cls-3anos{border-left-color:var(--blue-deep)}
+.cls-4y5anos{border-left-color:var(--mint-deep)}
+.cls-fb34{border-left-color:var(--rose-deep)}
+.cls-flauta{border-left-color:var(--yellow-deep)}
+.cls-piano{border-left-color:var(--lilac-deep)}
+.class-head{display:flex; align-items:center; gap:10px; padding:14px 14px 14px 12px; cursor:pointer; user-select:none}
+.chev{font-size:22px; line-height:1; color:var(--ink-soft); width:14px; text-align:center; transition:transform .15s; flex-shrink:0}
+.chev.open{transform:rotate(90deg)}
+.class-title{display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:1; min-width:0}
+.class-name{font-family:'Fraunces',serif; font-weight:600; font-size:16px}
+.class-meta{font-size:12.5px; font-weight:700; color:var(--ink-soft); white-space:nowrap}
+.class-body{padding:2px 16px 14px 16px; border-top:1px dashed var(--line)}
+.kidrow{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px dashed var(--line)}
+.kidname{flex:1; min-width:0; background:none; border:none; padding:6px 0; font:inherit; font-weight:700; font-size:14.5px; color:var(--ink); text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.stars-ctl{display:flex; align-items:center; gap:6px; flex-shrink:0}
+.stars{font-size:19px; letter-spacing:1px; color:var(--star); white-space:nowrap; line-height:1}
+.stars .off{color:var(--line)}
+.star-step{width:34px; height:34px; border-radius:50%; border:1.5px solid var(--line); background:var(--paper); color:var(--ink); font-size:18px; line-height:1; font-weight:800; display:inline-flex; align-items:center; justify-content:center; padding:0}
+.star-step:active{transform:scale(.92)}
+.star-step:disabled{opacity:.35}

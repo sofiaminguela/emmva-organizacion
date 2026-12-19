@@ -54,6 +54,8 @@ function normalizeState(s){
   if(!s.students.some(st=>st.instrument==='piano')){
     [1,2,3,4].forEach(n=>s.students.push({ id:'pi'+n, name:'Alumno '+n, instrument:'piano' }));
   }
+  if(!Array.isArray(s.classes)) s.classes = []; // clases (listas de niños)
+  if(!Array.isArray(s.kids)) s.kids = [];       // niños con sus estrellas
   if(!s.deleted || typeof s.deleted!=='object' || Array.isArray(s.deleted)) s.deleted = {}; // ids borrados (para que la fusión no los resucite)
   if(typeof s.updatedAt!=='number') s.updatedAt = 0;
   return s;
@@ -83,13 +85,18 @@ function mergeStates(local, remote){
   const union = key=>{
     const m = new Map();
     older[key].forEach(it=>m.set(it.id,it));
-    newer[key].forEach(it=>m.set(it.id,it)); // en conflicto gana la versión más reciente
+    newer[key].forEach(it=>{ // en conflicto gana la versión más reciente (o la de sello propio 'u' más alto)
+      const o = m.get(it.id);
+      m.set(it.id, (o && (o.u||0) > (it.u||0)) ? o : it);
+    });
     return [...m.values()].filter(it=>!deleted[it.id]);
   };
   return normalizeState({
     activities: union('activities'),
     flautaRecords: union('flautaRecords'),
     students: union('students'),
+    classes: union('classes'),
+    kids: union('kids'),
     deleted,
     updatedAt: Math.max(local.updatedAt, remote.updatedAt)
   });
@@ -98,6 +105,7 @@ function canonState(s){
   const by = (a,b)=> a.id<b.id ? -1 : 1;
   return JSON.stringify([
     [...s.activities].sort(by), [...s.flautaRecords].sort(by), [...s.students].sort(by),
+    [...s.classes].sort(by), [...s.kids].sort(by),
     Object.keys(s.deleted).sort().map(k=>[k,s.deleted[k]])
   ]);
 }
@@ -107,7 +115,7 @@ const BACKUP_KEY = 'musicapp_backups';
 function readBackups(){ try{ return JSON.parse(localStorage.getItem(BACKUP_KEY)||'[]'); }catch(e){ return []; } }
 function backupLocal(reason){
   try{
-    if(!STATE.activities.length && !STATE.flautaRecords.length) return; // no machacar copias buenas con vacío
+    if(!STATE.activities.length && !STATE.flautaRecords.length && !STATE.kids.length) return; // no machacar copias buenas con vacío
     const list = readBackups();
     list.unshift({ at: Date.now(), reason, state: JSON.parse(JSON.stringify(STATE)) });
     localStorage.setItem(BACKUP_KEY, JSON.stringify(list.slice(0,8)));
@@ -136,6 +144,9 @@ window.AppSync = {
     return { changedLocal, needsPush };
   }
 };
+function deleteWhere(key, pred){
+  STATE[key] = STATE[key].filter(it=>{ if(pred(it)){ STATE.deleted[it.id] = Date.now(); return false; } return true; });
+}
 function deleteActivities(pred){
   STATE.activities = STATE.activities.filter(a=>{ if(pred(a)){ STATE.deleted[a.id] = Date.now(); return false; } return true; });
 }
@@ -212,6 +223,7 @@ function render(){
   else if(currentView==='semana') app.innerHTML = renderWeekView();
   else if(currentView==='flauta') app.innerHTML = renderFlautaView();
   else if(currentView==='piano') app.innerHTML = renderPianoView();
+  else if(currentView==='ninos') app.innerHTML = renderKidsView();
   else app.innerHTML = renderSectionView(currentView);
   bindDynamicHandlers();
 }
@@ -470,6 +482,15 @@ function bindDynamicHandlers(){
     else if(action==='new-record') openRecordForm({ studentId: el.dataset.studentid });
     else if(action==='edit-record') openRecordForm({ id: el.dataset.id });
     else if(action==='delete-record') openConfirmDeleteRecord(el.dataset.id);
+    else if(action==='toggle-class'){ setClassOpen(el.dataset.id, !isClassOpen(el.dataset.id)); render(); }
+    else if(action==='toggle-all'){ const cl = sortedClasses(); const any = cl.some(c=>isClassOpen(c.id)); cl.forEach(c=>setClassOpen(c.id, !any)); render(); }
+    else if(action==='new-class') openClassForm({});
+    else if(action==='edit-class') openClassForm({ id: el.dataset.id });
+    else if(action==='add-kids') openAddKids(el.dataset.id);
+    else if(action==='edit-kid') openKidForm(el.dataset.id);
+    else if(action==='star-up') stepStars(el.dataset.id, 1);
+    else if(action==='star-down') stepStars(el.dataset.id, -1);
+    else if(action==='seed-classes') seedClasses();
   };
 }
 
@@ -841,11 +862,212 @@ function openConfirmDeleteRecord(id){
   };
 }
 
+/* ===== Niños: listas por clase con estrellas ===== */
+const UI_KEY = 'musicapp_ui'; // preferencias de este dispositivo (qué clases están desplegadas)
+const DAY_NAMES = { 1:'Lunes', 2:'Martes', 3:'Miércoles', 4:'Jueves', 5:'Viernes' };
+const MAX_STARS = 5, START_STARS = 3;
+function readUI(){ try{ return JSON.parse(localStorage.getItem(UI_KEY)||'{}'); }catch(e){ return {}; } }
+function isClassOpen(id){ return !!(readUI().open||{})[id]; }
+function setClassOpen(id, v){
+  const u = readUI(); u.open = u.open || {};
+  if(v) u.open[id] = 1; else delete u.open[id];
+  try{ localStorage.setItem(UI_KEY, JSON.stringify(u)); }catch(e){}
+}
+function sortedClasses(){ return [...STATE.classes].sort((a,b)=> (a.order||0)-(b.order||0) || a.name.localeCompare(b.name,'es')); }
+function kidsOf(classId){ return STATE.kids.filter(k=>k.classId===classId).sort((a,b)=>a.name.localeCompare(b.name,'es')); }
+function starsHtml(n){
+  let h = '';
+  for(let i=1;i<=MAX_STARS;i++) h += i<=n ? '★' : '<span class="off">★</span>';
+  return h;
+}
+function kidRow(k){
+  const n = k.stars||0;
+  return `<div class="kidrow">
+    <button class="kidname" data-action="edit-kid" data-id="${k.id}">${escapeHtml(k.name)}</button>
+    <div class="stars-ctl">
+      <button class="star-step" data-action="star-down" data-id="${k.id}" ${n<=0?'disabled':''} aria-label="Quitar una estrella">−</button>
+      <span class="stars" role="img" aria-label="${n} de ${MAX_STARS} estrellas">${starsHtml(n)}</span>
+      <button class="star-step" data-action="star-up" data-id="${k.id}" ${n>=MAX_STARS?'disabled':''} aria-label="Dar una estrella">＋</button>
+    </div>
+  </div>`;
+}
+function renderKidsView(){
+  const classes = sortedClasses();
+  const anyOpen = classes.some(c=>isClassOpen(c.id));
+  const head = `
+  <div class="view-head">
+    <div><h2>Niños</h2></div>
+    <div class="head-actions">
+      ${classes.length ? `<button class="btn btn-ghost btn-sm" data-action="toggle-all">${anyOpen?'Ocultar todas':'Desplegar todas'}</button>` : ''}
+      <button class="btn btn-primary" data-action="new-class"><span>＋</span> Añadir clase</button>
+    </div>
+  </div>`;
+  if(!classes.length){
+    return head + `<div class="empty-state"><span class="emoji">⭐</span>Todavía no hay clases.<br>Crea una o genera las de tu horario.
+      <div style="margin-top:16px"><button class="btn btn-primary" data-action="seed-classes">Crear clases desde mi horario</button></div></div>`;
+  }
+  return head + classes.map(c=>{
+    const sec = SECTIONS[c.section] ? c.section : '3anos';
+    const kids = kidsOf(c.id);
+    const open = isClassOpen(c.id);
+    return `<div class="class-card cls-${sec}">
+      <div class="class-head" data-action="toggle-class" data-id="${c.id}">
+        <span class="chev ${open?'open':''}">›</span>
+        <div class="class-title"><span class="class-name">${escapeHtml(c.name)}</span><span class="pill pill-${sec}">${SECTIONS[sec].short}</span></div>
+        <span class="class-meta">${kids.length} ${kids.length===1?'niño':'niños'}</span>
+        <button class="editnamebtn" data-action="edit-class" data-id="${c.id}" aria-label="Editar clase">✎</button>
+      </div>
+      ${open ? `<div class="class-body">
+        ${kids.length ? kids.map(kidRow).join('') : `<div class="weekday-empty">Sin niños todavía.</div>`}
+        <div style="padding-top:10px"><button class="btn btn-soft btn-sm" data-action="add-kids" data-id="${c.id}">＋ Añadir niños</button></div>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function stepStars(id, delta){
+  const k = STATE.kids.find(x=>x.id===id);
+  if(!k) return;
+  const n = Math.max(0, Math.min(MAX_STARS, (k.stars||0) + delta));
+  if(n===k.stars) return;
+  k.stars = n; k.u = Date.now();
+  saveState();
+  const y = window.scrollY; render(); window.scrollTo(0, y);
+}
+
+function seedClasses(){
+  let order = Math.max(0, ...STATE.classes.map(c=>c.order||0));
+  [1,2,3,4,5].forEach(day=>{
+    Object.keys(SECTIONS).forEach(sec=>{
+      if(!(SCHEDULE[day]||[]).includes(sec)) return;
+      const n = GROUP_COUNTS[`${day}-${sec}`] || 1;
+      for(let g=1; g<=n; g++){
+        STATE.classes.push({
+          id: uid('c'), section: sec, order: ++order, u: Date.now(),
+          name: `${DAY_NAMES[day]} · ${SECTIONS[sec].label}` + (n>1 ? ` (grupo ${g})` : '')
+        });
+      }
+    });
+  });
+  saveState(); render();
+}
+
+function openClassForm({ id=null }={}){
+  const ex = id ? STATE.classes.find(c=>c.id===id) : null;
+  const d = ex ? { ...ex } : { id: uid('c'), name:'', section:'3anos', order: Math.max(0, ...STATE.classes.map(c=>c.order||0)) + 1 };
+  const secBtns = Object.entries(SECTIONS).map(([k,m])=>
+    `<button type="button" class="sec-choice-btn ${d.section===k?'sel-'+k:''}" data-secpick="${k}">${m.label}</button>`).join('');
+  openModal(`
+    <div class="sheet">
+      <div class="sheet-head"><h3>${ex?'Editar clase':'Nueva clase'}</h3><button class="closebtn" data-action="overlay-close">✕</button></div>
+      <div class="field"><label>Nombre</label><input type="text" id="fClassName" placeholder="Ej. Lunes · 3 años" value="${escapeHtml(d.name)}"></div>
+      <div class="field"><label>Sección (color)</label><div class="section-choice">${secBtns}</div></div>
+      <div class="sheet-actions">
+        ${ex ? `<button class="btn btn-danger" id="btnDelClass" style="margin-right:auto">Borrar</button>` : ''}
+        <button class="btn btn-ghost" data-action="overlay-close">Cancelar</button>
+        <button class="btn btn-primary" id="btnSaveClass">Guardar</button>
+      </div>
+    </div>`);
+  document.querySelectorAll('.sheet .sec-choice-btn').forEach(b=>{
+    b.onclick = ()=>{
+      d.section = b.dataset.secpick;
+      document.querySelectorAll('.sheet .sec-choice-btn').forEach(x=>{
+        x.className = 'sec-choice-btn' + (x.dataset.secpick===d.section ? ' sel-'+d.section : '');
+      });
+    };
+  });
+  document.getElementById('btnSaveClass').onclick = ()=>{
+    d.name = document.getElementById('fClassName').value.trim();
+    if(!d.name){ document.getElementById('fClassName').style.borderColor = '#C4302B'; return; }
+    d.u = Date.now();
+    const i = STATE.classes.findIndex(c=>c.id===d.id);
+    if(i>=0) STATE.classes[i] = d; else { STATE.classes.push(d); setClassOpen(d.id, true); }
+    saveState(); closeModal(); render();
+  };
+  if(ex) document.getElementById('btnDelClass').onclick = ()=> openConfirmDeleteClass(ex.id);
+}
+function openConfirmDeleteClass(id){
+  const c = STATE.classes.find(x=>x.id===id); if(!c) return;
+  const n = kidsOf(id).length;
+  openModal(`
+    <div class="sheet">
+      <div class="sheet-head"><h3>Borrar clase</h3><button class="closebtn" data-action="overlay-close">✕</button></div>
+      <p class="confirm-text">¿Borrar «${escapeHtml(c.name)}»${n ? ` y sus ${n} ${n===1?'niño':'niños'}` : ''}? Esta acción no se puede deshacer.</p>
+      <div class="sheet-actions">
+        <button class="btn btn-ghost" data-action="overlay-close">Cancelar</button>
+        <button class="btn btn-danger" id="btnConfirmDelClass">Borrar</button>
+      </div>
+    </div>`);
+  document.getElementById('btnConfirmDelClass').onclick = ()=>{
+    deleteWhere('kids', k=>k.classId===id);
+    deleteWhere('classes', x=>x.id===id);
+    saveState(); closeModal(); render();
+  };
+}
+
+function openAddKids(classId){
+  const c = STATE.classes.find(x=>x.id===classId); if(!c) return;
+  openModal(`
+    <div class="sheet">
+      <div class="sheet-head"><h3>Añadir niños</h3><button class="closebtn" data-action="overlay-close">✕</button></div>
+      <p class="confirm-text">${escapeHtml(c.name)} · escribe un nombre por línea. Empiezan con ${START_STARS} estrellas.</p>
+      <div class="field"><textarea id="fKidNames" placeholder="Lucía&#10;Mateo&#10;Sofía" style="min-height:130px"></textarea></div>
+      <div class="sheet-actions">
+        <button class="btn btn-ghost" data-action="overlay-close">Cancelar</button>
+        <button class="btn btn-primary" id="btnSaveKids">Añadir</button>
+      </div>
+    </div>`);
+  document.getElementById('btnSaveKids').onclick = ()=>{
+    const names = document.getElementById('fKidNames').value.split('\n').map(x=>x.trim()).filter(Boolean);
+    if(!names.length){ document.getElementById('fKidNames').style.borderColor = '#C4302B'; return; }
+    names.forEach(name=> STATE.kids.push({ id: uid('k'), classId, name, stars: START_STARS, u: Date.now() }));
+    setClassOpen(classId, true);
+    saveState(); closeModal(); render();
+  };
+}
+
+function openKidForm(id){
+  const k = STATE.kids.find(x=>x.id===id); if(!k) return;
+  const opts = sortedClasses().map(c=>`<option value="${c.id}" ${c.id===k.classId?'selected':''}>${escapeHtml(c.name)}</option>`).join('');
+  openModal(`
+    <div class="sheet">
+      <div class="sheet-head"><h3>Editar niño</h3><button class="closebtn" data-action="overlay-close">✕</button></div>
+      <div class="field"><label>Nombre</label><input type="text" id="fKidName" value="${escapeHtml(k.name)}"></div>
+      <div class="field"><label>Clase</label><select id="fKidClass">${opts}</select></div>
+      <div class="sheet-actions">
+        <button class="btn btn-danger" id="btnDelKid" style="margin-right:auto">Borrar</button>
+        <button class="btn btn-ghost" data-action="overlay-close">Cancelar</button>
+        <button class="btn btn-primary" id="btnSaveKid">Guardar</button>
+      </div>
+    </div>`);
+  document.getElementById('btnSaveKid').onclick = ()=>{
+    const name = document.getElementById('fKidName').value.trim();
+    if(!name){ document.getElementById('fKidName').style.borderColor = '#C4302B'; return; }
+    k.name = name; k.classId = document.getElementById('fKidClass').value; k.u = Date.now();
+    saveState(); closeModal(); render();
+  };
+  document.getElementById('btnDelKid').onclick = ()=>{
+    openModal(`
+      <div class="sheet">
+        <div class="sheet-head"><h3>Borrar niño</h3><button class="closebtn" data-action="overlay-close">✕</button></div>
+        <p class="confirm-text">¿Borrar a «${escapeHtml(k.name)}»? Esta acción no se puede deshacer.</p>
+        <div class="sheet-actions">
+          <button class="btn btn-ghost" data-action="overlay-close">Cancelar</button>
+          <button class="btn btn-danger" id="btnConfirmDelKid">Borrar</button>
+        </div>
+      </div>`);
+    document.getElementById('btnConfirmDelKid').onclick = ()=>{
+      deleteWhere('kids', x=>x.id===id);
+      saveState(); closeModal(); render();
+    };
+  };
+}
+
 /* --- Copias de seguridad (descargar / restaurar) --- */
 function restoreFrom(imported){
   imported = normalizeState(imported);
   backupLocal('antes de restaurar');
-  [...imported.activities, ...imported.flautaRecords].forEach(it=>{ delete STATE.deleted[it.id]; });
+  [...imported.activities, ...imported.flautaRecords, ...imported.classes, ...imported.kids].forEach(it=>{ delete STATE.deleted[it.id]; });
   const merged = mergeStates(STATE, { ...imported, deleted:{}, updatedAt: Date.now() });
   STATE = merged;
   saveState(); closeModal(); render();
