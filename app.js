@@ -6,7 +6,7 @@ const SECTIONS = {
   'flauta':  { label:'Iniciación flauta', short:'Flauta',   class:'flauta'  },
   'piano':   { label:'Piano',             short:'Piano',    class:'piano',  activities:false }, // solo fichas de alumnos
 };
-const DOW = ['Mié','Jue','Vie','Sáb','Dom','Lun','Mar']; // vista semanal (miércoles a miércoles)
+const DOW = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom']; // vista semanal (lunes a lunes)
 const CAL_DOW = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom']; // cabecera del calendario mensual
 const MONTH_NAMES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 const STORAGE_KEY = 'musicapp_v1';
@@ -15,17 +15,17 @@ const STORAGE_KEY = 'musicapp_v1';
    Varios grupos el mismo día/sección solo cuentan una vez: comparten la misma actividad. */
 const SCHEDULE = {
   1: ['4y5anos','3anos','flauta'],   // Lunes: formación básica, 3 años, ini flauta
-  2: ['4y5anos'],                    // Martes: 2 grupos formación básica
+  2: ['piano', '4y5anos'],                    // Martes: 2 grupos formación básica
   3: ['4y5anos','flauta'],           // Miércoles: 2 grupos formación básica, ini flauta
   4: ['3anos','4y5anos'],            // Jueves: 2 grupos 3 años, 1 grupo formación básica
-  5: ['fb34'],                       // Viernes: 2 grupos FB 3-4
+  5: ['fb34', '4y5anos'],                       // Viernes: 2 grupos FB 3-4
 };
 const GROUP_COUNTS = { // nº de grupos por día+sección, solo informativo en la UI
   '1-4y5anos':1, '1-3anos':1, '1-flauta':1,
-  '2-4y5anos':2,
+  '2-piano': 1, '2-4y5anos':2,
   '3-4y5anos':2, '3-flauta':1,
   '4-3anos':2, '4-4y5anos':1,
-  '5-fb34':2,
+  '5-fb34':2, '5-4y5yanos':1,
 };
 
 /* Determine current school year (Sep -> Jun) */
@@ -174,7 +174,7 @@ function toISO(d){ return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.get
 function addDays(d,n){ const x=new Date(d); x.setDate(x.getDate()+n); return x; }
 function wedOf(d){
   const x = new Date(d);
-  const diff = (x.getDay() - 3 + 7) % 7; // 3 = miércoles
+  const diff = (x.getDay() - 1 + 7) % 7; // 1 = lunes
   x.setDate(x.getDate()-diff);
   x.setHours(0,0,0,0);
   return x;
@@ -865,7 +865,7 @@ function openConfirmDeleteRecord(id){
 /* ===== Niños: listas por clase con estrellas ===== */
 const UI_KEY = 'musicapp_ui'; // preferencias de este dispositivo (qué clases están desplegadas)
 const DAY_NAMES = { 1:'Lunes', 2:'Martes', 3:'Miércoles', 4:'Jueves', 5:'Viernes' };
-const MAX_STARS = 5, START_STARS = 3;
+const MAX_STARS = 5, START_STARS = 5;
 function readUI(){ try{ return JSON.parse(localStorage.getItem(UI_KEY)||'{}'); }catch(e){ return {}; } }
 function isClassOpen(id){ return !!(readUI().open||{})[id]; }
 function setClassOpen(id, v){
